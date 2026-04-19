@@ -1,0 +1,9 @@
+{
+  "rules": {
+    "leaderboard": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["remainingPegs", "gameTimeSeconds", "dateOnly", "timestamp"]
+    }
+  }
+}

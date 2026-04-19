@@ -65,9 +65,17 @@ class GameEngine {
                 val (selectedRow, selectedCol) = positionToRowCol(selectedPos)
 
                 if (isValidMove(selectedRow, selectedCol, row, col)) {
+                    val middleRow = (selectedRow + row) / 2
+                    val middleCol = (selectedCol + col) / 2
+                    val capturedPos = rowColToPosition(middleRow, middleCol)
                     makeMove(selectedRow, selectedCol, row, col)
                     selectedPosition = null
-                    ClickResult(ClickResult.Type.MOVE_MADE)
+                    ClickResult(
+                        ClickResult.Type.MOVE_MADE,
+                        moveFrom = selectedPos,
+                        moveTo = position,
+                        moveCaptured = capturedPos
+                    )
                 } else {
                     ClickResult(ClickResult.Type.INVALID_MOVE)
                 }
@@ -223,6 +231,18 @@ class GameEngine {
     fun getMoveCount(): Int = moveCount
     fun canUndo(): Boolean = moveHistory.isNotEmpty()
 
+    fun calculateScore(remainingPegs: Int): Int = when (remainingPegs) {
+        1 -> 200
+        2 -> 175
+        3 -> 150
+        4 -> 125
+        5 -> 100
+        6 -> 75
+        7 -> 50
+        8 -> 25
+        else -> 0
+    }
+
     fun resetGame() {
         initializeBoard()
     }
@@ -264,7 +284,10 @@ data class Move(
 
 data class ClickResult(
     val type: Type,
-    val validMoves: List<Int>? = null
+    val validMoves: List<Int>? = null,
+    val moveFrom: Int? = null,
+    val moveTo: Int? = null,
+    val moveCaptured: Int? = null
 ) {
     enum class Type {
         PEG_SELECTED,

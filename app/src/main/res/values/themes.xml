@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SoloTest" parent="Theme.AppCompat.DayNight">
-        <item name="colorPrimary">#2E7D32</item>
-        <item name="colorPrimaryVariant">#1B5E20</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#4CAF50</item>
-        <item name="colorSecondaryVariant">#388E3C</item>
-        <item name="colorOnSecondary">#FFFFFF</item>
+    <style name="Theme.SoloTest" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/board_background</item>
+        <item name="colorPrimaryVariant">@color/board_stroke</item>
+        <item name="colorOnPrimary">@color/text_on_dark</item>
+        <item name="colorSecondary">@color/board_surface_light</item>
+        <item name="colorSecondaryVariant">@color/board_surface_dark</item>
+        <item name="colorOnSecondary">@color/text_on_dark</item>
+        <item name="android:statusBarColor">@color/board_background</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

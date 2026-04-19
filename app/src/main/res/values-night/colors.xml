@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="board_background">#102A10</color>
+    <color name="board_surface_light">#2E7D32</color>
+    <color name="board_surface_dark">#1B5E20</color>
+    <color name="board_stroke">#0E3E13</color>
+
+    <color name="cell_empty_fill">#0B2A0B</color>
+    <color name="cell_empty_stroke">#000000</color>
+    <color name="cell_peg_light">#FFD54F</color>
+    <color name="cell_peg_dark">#FFA000</color>
+    <color name="cell_peg_stroke">#FF6F00</color>
+    <color name="cell_selected_light">#FF8A65</color>
+    <color name="cell_selected_dark">#E64A19</color>
+    <color name="cell_selected_stroke">#BF360C</color>
+    <color name="cell_valid_move_fill">#4E8C56</color>
+    <color name="cell_valid_move_stroke">#81C784</color>
+
+    <color name="dialog_surface">#202020</color>
+    <color name="dialog_surface_stroke">#303030</color>
+    <color name="dialog_score_bg">#1B3A1B</color>
+    <color name="dialog_score_text">#A5D6A7</color>
+
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#E0E0E0</color>
+    <color name="text_hint">#9E9E9E</color>
+
+    <color name="row_alt_bg">#2A2A2A</color>
+    <color name="row_bg">#1E1E1E</color>
+    <color name="edit_bg">#2A2A2A</color>
+
+    <color name="medal_gold_bg">#3E3220</color>
+    <color name="medal_silver_bg">#2E2A36</color>
+    <color name="medal_bronze_bg">#2A3A2A</color>
+
+    <color name="today_rank1_bg">#3A2222</color>
+    <color name="today_rank2_bg">#3A2E1E</color>
+    <color name="today_rank3_bg">#2E2236</color>
+    <color name="today_default_bg">#1E2638</color>
+
+    <color name="all_time_header_bg">#1B3A1B</color>
+    <color name="all_time_header_text">#A5D6A7</color>
+    <color name="today_header_bg">#3A2E1E</color>
+    <color name="today_header_text">#FFAB91</color>
+    <color name="empty_state_bg">#2A2A2A</color>
+</resources>

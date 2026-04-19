@@ -1,56 +1,84 @@
 package com.stokmatik.solotest
 
-import android.app.Activity
-import android.os.Bundle
-import android.widget.Button
-import android.widget.TextView
-import android.widget.Toast
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.GridLayout
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.widget.FrameLayout
-import android.widget.ImageView
+import android.graphics.drawable.RippleDrawable
+import android.media.MediaPlayer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.content.SharedPreferences
-import android.widget.ScrollView
+import android.text.InputFilter
+import android.text.InputType
+import android.util.Log
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
-import android.os.Build
-import java.text.SimpleDateFormat
-import java.util.*
-import com.google.firebase.database.*
-import com.google.firebase.auth.FirebaseAuth
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import android.content.res.Configuration
-import android.media.MediaPlayer
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.Query
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var gameEngine: GameEngine
     private lateinit var tvMoveCount: TextView
-    private lateinit var tvGameTime: TextView // Kalan Taş yerine Oynama Süresi
+    private lateinit var tvGameTime: TextView
     private lateinit var gameGrid: GridLayout
-    private var cellViews = mutableListOf<View>()
+    private lateinit var boardContainer: FrameLayout
+    private val cellViews = mutableListOf<View>()
     private var selectedPosition: Int? = null
     private lateinit var sharedPreferences: SharedPreferences
     private var gameStartTime: Long = 0
     private var playerName: String = ""
-    private lateinit var firebaseDatabase: FirebaseDatabase
-    private lateinit var leaderboardRef: DatabaseReference
+    private var firebaseDatabase: FirebaseDatabase? = null
+    private var leaderboardRef: DatabaseReference? = null
+    private var firebaseAuth: FirebaseAuth? = null
 
-    // Zaman takibi için
+    private var lastLeaderboardWriteAt: Long = 0L
+
     private var isGameStarted = false
-    private var gameTimeHandler = Handler(Looper.getMainLooper())
+    private val gameTimeHandler = Handler(Looper.getMainLooper())
     private var gameTimeRunnable: Runnable? = null
     private var currentGameTimeSeconds = 0
 
-    // Ses dosyaları için
+    private val hintHandler = Handler(Looper.getMainLooper())
+    private var hintRunnable: Runnable? = null
+
     private var perfectScorePlayer: MediaPlayer? = null
     private var zeroScorePlayer: MediaPlayer? = null
+    private var soundEnabled: Boolean = true
+    private var soundButton: ImageButton? = null
 
-    // Oyun geçmişi için data class
+    private var cellSizePx: Int = 0
+    private var pegDrawableSize: Int = 0
+
     data class GameRecord(
         val remainingPegs: Int,
         val score: Int,
@@ -58,7 +86,6 @@ class MainActivity : Activity() {
         val date: String
     )
 
-    // Liderlik tablosu için data class
     data class LeaderRecord(
         val playerName: String,
         val remainingPegs: Int,
@@ -71,57 +98,71 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Firebase başlat
+        sharedPreferences = getSharedPreferences("SoloTestHistory", MODE_PRIVATE)
+        soundEnabled = sharedPreferences.getBoolean("sound_enabled", true)
+        loadPlayerName()
+
+        try {
+            FirebaseDatabase.getInstance().setPersistenceEnabled(true)
+        } catch (_: Exception) {
+        }
+
         try {
             firebaseDatabase = FirebaseDatabase.getInstance()
-            leaderboardRef = firebaseDatabase.getReference("leaderboard")
+            leaderboardRef = firebaseDatabase?.getReference("leaderboard")
+            firebaseAuth = FirebaseAuth.getInstance()
+            if (firebaseAuth?.currentUser == null) {
+                firebaseAuth?.signInAnonymously()?.addOnFailureListener { err ->
+                    Log.e(TAG, "Anonymous sign-in failed", err)
+                }
+            }
         } catch (e: Exception) {
-            Toast.makeText(this, "Firebase bağlantı sorunu", Toast.LENGTH_SHORT).show()
+            Log.e(TAG, "Firebase init failed", e)
+            Toast.makeText(this, R.string.toast_firebase_error, Toast.LENGTH_SHORT).show()
         }
 
-        // Ses dosyalarını yükle
         initializeSoundFiles()
-
-        // Diğer başlangıç kodları
-        sharedPreferences = getSharedPreferences("SoloTestHistory", MODE_PRIVATE)
-        loadPlayerName()
         setupLayout()
         setupGame()
-    }
 
-    // Orientation değişiminde oyunun resetlenmemesi için
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // Hiçbir şey yapma, oyun devam etsin
-    }
-
-    // Ses dosyalarını başlat - Debug mesajları ile
-    private fun initializeSoundFiles() {
-        try {
-            // 200 puan (mükemmel) için ses dosyası
-            val perfectResourceId = resources.getIdentifier("perfect_score", "raw", packageName)
-            if (perfectResourceId != 0) {
-                perfectScorePlayer = MediaPlayer.create(this, perfectResourceId)
-                Toast.makeText(this, "Perfect score ses dosyası yüklendi", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Perfect score ses dosyası bulunamadı!", Toast.LENGTH_SHORT).show()
-            }
-
-            // 0 puan için ses dosyası
-            val zeroResourceId = resources.getIdentifier("zero_score", "raw", packageName)
-            if (zeroResourceId != 0) {
-                zeroScorePlayer = MediaPlayer.create(this, zeroResourceId)
-                Toast.makeText(this, "Zero score ses dosyası yüklendi", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Zero score ses dosyası bulunamadı!", Toast.LENGTH_SHORT).show()
-            }
-
-        } catch (e: Exception) {
-            Toast.makeText(this, "Ses dosyası hatası: ${e.message}", Toast.LENGTH_LONG).show()
+        if (!sharedPreferences.getBoolean("tutorial_shown", false)) {
+            showTutorialDialog(firstLaunch = true)
+        } else if (sharedPreferences.getString("player_name", null).isNullOrBlank()) {
+            showChangeNameDialog(firstLaunch = true)
         }
     }
 
-    // Oyun zamanını başlat
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        perfectScorePlayer?.takeIf { it.isPlaying }?.pause()
+        zeroScorePlayer?.takeIf { it.isPlaying }?.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        perfectScorePlayer?.release()
+        zeroScorePlayer?.release()
+        perfectScorePlayer = null
+        zeroScorePlayer = null
+        stopGameTimer()
+        hintRunnable?.let { hintHandler.removeCallbacks(it) }
+    }
+
+    private fun initializeSoundFiles() {
+        try {
+            val perfectId = resources.getIdentifier("perfect_score", "raw", packageName)
+            if (perfectId != 0) perfectScorePlayer = MediaPlayer.create(this, perfectId)
+            val zeroId = resources.getIdentifier("zero_score", "raw", packageName)
+            if (zeroId != 0) zeroScorePlayer = MediaPlayer.create(this, zeroId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Sound init failed", e)
+        }
+    }
+
     private fun startGameTimer() {
         if (!isGameStarted) {
             isGameStarted = true
@@ -131,28 +172,29 @@ class MainActivity : Activity() {
         }
     }
 
-    // Zaman güncellemesini başlat
     private fun startTimeUpdate() {
         gameTimeRunnable = object : Runnable {
             override fun run() {
                 if (isGameStarted) {
                     currentGameTimeSeconds = ((System.currentTimeMillis() - gameStartTime) / 1000).toInt()
                     updateTimeDisplay()
-                    gameTimeHandler.postDelayed(this, 1000) // Her saniye güncelle
+                    gameTimeHandler.postDelayed(this, 1000)
                 }
             }
         }
         gameTimeHandler.post(gameTimeRunnable!!)
     }
 
-    // Zaman görüntüsünü güncelle
     private fun updateTimeDisplay() {
-        val minutes = currentGameTimeSeconds / 60
-        val seconds = currentGameTimeSeconds % 60
-        tvGameTime.text = "Süre: ${minutes}:${seconds.toString().padStart(2, '0')}"
+        tvGameTime.text = getString(R.string.label_time, formatTime(currentGameTimeSeconds))
     }
 
-    // Oyun zamanını durdur
+    private fun formatTime(totalSeconds: Int): String {
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+    }
+
     private fun stopGameTimer() {
         isGameStarted = false
         gameTimeRunnable?.let { gameTimeHandler.removeCallbacks(it) }
@@ -161,86 +203,109 @@ class MainActivity : Activity() {
     private fun loadPlayerName() {
         playerName = sharedPreferences.getString("player_name", "") ?: ""
         if (playerName.isEmpty()) {
-            playerName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+            playerName = "Misafir-${(1000..9999).random()}"
         }
     }
 
     private fun setupLayout() {
         val displayMetrics = resources.displayMetrics
         val screenWidth = displayMetrics.widthPixels
-        val screenHeight = displayMetrics.heightPixels
-        val boardSize = (screenWidth * 0.9).toInt()
-        val topSpace = (screenHeight * 0.08).toInt()
-        val bottomSpace = (screenHeight * 0.08).toInt()
 
         val mainLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 0)
-            setBackgroundColor(Color.parseColor("#2E7D32"))
+            setBackgroundColor(color(R.color.board_background))
+            fitsSystemWindows = false
         }
 
-        // Üst boşluk
-        val topSpacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, topSpace)
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(4))
         }
-        mainLayout.addView(topSpacer)
 
-        // Başlık
         val title = TextView(this).apply {
-            text = "🎮 Solo Test: Zekâ Tahtası"
-            textSize = 24f
-            setPadding(0, 0, 0, 8)
-            gravity = android.view.Gravity.CENTER
-            setTextColor(Color.WHITE)
+            text = getString(R.string.title_main)
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(color(R.color.text_on_dark))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        mainLayout.addView(title)
 
-        // Durum bilgisi
+        soundButton = ImageButton(this).apply {
+            setImageResource(android.R.drawable.ic_lock_silent_mode_off)
+            setColorFilter(color(R.color.text_on_dark))
+            background = RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Color.WHITE and 0x40FFFFFF.toInt()),
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                },
+                null
+            )
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            setOnClickListener { toggleSound() }
+        }
+        updateSoundButton()
+
+        headerRow.addView(title)
+        headerRow.addView(soundButton)
+        mainLayout.addView(headerRow)
+
         val statusLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(32, 0, 32, 16)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), 0, dp(16), dp(12))
         }
 
         tvMoveCount = TextView(this).apply {
-            text = "Hamle: 0"
+            text = getString(R.string.label_moves, 0)
             textSize = 16f
-            gravity = android.view.Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(color(R.color.text_on_dark))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            typeface = Typeface.MONOSPACE
         }
 
-        // Kalan Taş yerine Oynama Süresi
         tvGameTime = TextView(this).apply {
-            text = "Süre: 0:00"
+            text = getString(R.string.label_time_pending)
             textSize = 16f
-            gravity = android.view.Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(color(R.color.text_on_dark))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            typeface = Typeface.MONOSPACE
         }
 
         statusLayout.addView(tvMoveCount)
         statusLayout.addView(tvGameTime)
         mainLayout.addView(statusLayout)
 
-        // Orta alan - oyun tahtası
         val centerLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
         }
 
-        val boardContainer = FrameLayout(this).apply {
+        val boardSize = min(screenWidth, (resources.displayMetrics.heightPixels * 0.55).toInt())
+            .coerceAtLeast(dp(280))
+            .let { (it * 0.92).toInt() }
+
+        boardContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(boardSize, boardSize).apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                gravity = Gravity.CENTER_HORIZONTAL
             }
             background = createCircularBackground()
         }
 
         gameGrid = GridLayout(this).apply {
-            rowCount = 7
-            columnCount = 7
-            setPadding(boardSize/12, boardSize/12, boardSize/12, boardSize/12)
+            rowCount = GameEngine.BOARD_SIZE
+            columnCount = GameEngine.BOARD_SIZE
+            val pad = boardSize / 12
+            setPadding(pad, pad, pad, pad)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -251,144 +316,76 @@ class MainActivity : Activity() {
         centerLayout.addView(boardContainer)
         mainLayout.addView(centerLayout)
 
-        // Butonlar
-        val buttonLayout = LinearLayout(this).apply {
+        // Oyun aksiyonları (birincil)
+        val primaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 16, 0, 0)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(4))
         }
+        primaryRow.addView(makeActionButton(getString(R.string.btn_restart), R.color.button_danger) { confirmRestart() })
+        primaryRow.addView(makeActionButton(getString(R.string.btn_undo), R.color.button_warning) { undoMove() })
+        primaryRow.addView(makeActionButton(getString(R.string.btn_hint), R.color.button_success) { showHint() })
+        mainLayout.addView(primaryRow)
 
-        val btnRestart = Button(this).apply {
-            text = "Yeniden Başla"
-            setOnClickListener { restartGame() }
-            background = createButtonBackground(Color.parseColor("#F44336"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        val btnUndo = Button(this).apply {
-            text = "Geri Al"
-            setOnClickListener { undoMove() }
-            background = createButtonBackground(Color.parseColor("#FF9800"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        val btnHint = Button(this).apply {
-            text = "İpucu"
-            setOnClickListener { showHint() }
-            background = createButtonBackground(Color.parseColor("#4CAF50"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        buttonLayout.addView(btnRestart)
-        buttonLayout.addView(btnUndo)
-        buttonLayout.addView(btnHint)
-        mainLayout.addView(buttonLayout)
-
-        // İkinci satır butonlar
-        val buttonLayout2 = LinearLayout(this).apply {
+        // Meta aksiyonlar (ikincil)
+        val secondaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 8, 0, 0)
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(12))
         }
-
-        val btnHistory = Button(this).apply {
-            text = "Geçmiş"
-            setOnClickListener { showHistoryDialog() }
-            background = createButtonBackground(Color.parseColor("#9C27B0"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        val btnClearHistory = Button(this).apply {
-            text = "Temizle"
-            setOnClickListener { clearHistory() }
-            background = createButtonBackground(Color.parseColor("#795548"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        buttonLayout2.addView(btnHistory)
-        buttonLayout2.addView(btnClearHistory)
-        mainLayout.addView(buttonLayout2)
-
-        // Üçüncü satır butonlar
-        val buttonLayout3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 8, 0, 0)
-        }
-
-        val btnLeaderboard = Button(this).apply {
-            text = "Liderler"
-            setOnClickListener { showLeaderboard() }
-            background = createButtonBackground(Color.parseColor("#FF5722"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        val btnChangeName = Button(this).apply {
-            text = "İsim"
-            setOnClickListener { changePlayerName() }
-            background = createButtonBackground(Color.parseColor("#607D8B"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(8, 0, 8, 0) }
-        }
-
-        buttonLayout3.addView(btnLeaderboard)
-        buttonLayout3.addView(btnChangeName)
-        mainLayout.addView(buttonLayout3)
-
-        // Alt boşluk
-        val bottomSpacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, bottomSpace)
-        }
-        mainLayout.addView(bottomSpacer)
+        secondaryRow.addView(makeActionButton(getString(R.string.btn_history), R.color.button_accent) { showHistoryDialog() })
+        secondaryRow.addView(makeActionButton(getString(R.string.btn_leaderboard), R.color.button_highlight) { showLeaderboard() })
+        secondaryRow.addView(makeActionButton(getString(R.string.btn_name), R.color.button_info) { showChangeNameDialog(firstLaunch = false) })
+        mainLayout.addView(secondaryRow)
 
         setContentView(mainLayout)
+
+        ViewCompat.setOnApplyWindowInsetsListener(mainLayout) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+    }
+
+    private fun makeActionButton(label: String, colorRes: Int, action: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                action()
+            }
+            background = createButtonBackground(color(colorRes))
+            setTextColor(color(R.color.text_on_dark))
+            minimumHeight = dp(48)
+            minimumWidth = dp(88)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            isAllCaps = false
+            contentDescription = label
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(6), 0, dp(6), 0) }
+        }
     }
 
     private fun createCircularBackground(): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             colors = intArrayOf(
-                Color.parseColor("#4CAF50"),
-                Color.parseColor("#388E3C")
+                color(R.color.board_surface_light),
+                color(R.color.board_surface_dark)
             )
             gradientType = GradientDrawable.RADIAL_GRADIENT
-            gradientRadius = 300f
-            setStroke(8, Color.parseColor("#1B5E20"))
+            gradientRadius = dp(200).toFloat()
+            setStroke(dp(3), color(R.color.board_stroke))
         }
     }
 
-    private fun createButtonBackground(color: Int): GradientDrawable {
+    private fun createButtonBackground(solidColor: Int): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(color)
-            cornerRadius = 20f
+            setColor(solidColor)
+            cornerRadius = dp(10).toFloat()
         }
     }
 
@@ -397,30 +394,43 @@ class MainActivity : Activity() {
             shape = GradientDrawable.OVAL
             when (type) {
                 "empty" -> {
-                    setColor(Color.parseColor("#66BB6A"))
-                    setStroke(4, Color.parseColor("#2E7D32"))
+                    setColor(color(R.color.cell_empty_fill))
+                    setStroke(dp(2), color(R.color.cell_empty_stroke))
                 }
                 "peg" -> {
                     colors = intArrayOf(
-                        Color.parseColor("#FFD54F"),
-                        Color.parseColor("#FFC107")
+                        color(R.color.cell_peg_light),
+                        color(R.color.cell_peg_dark)
                     )
                     gradientType = GradientDrawable.RADIAL_GRADIENT
-                    gradientRadius = 25f
-                    setStroke(3, Color.parseColor("#FF8F00"))
+                    gradientRadius = max(pegDrawableSize / 2f, dp(12).toFloat())
+                    setStroke(dp(2), color(R.color.cell_peg_stroke))
                 }
                 "selected" -> {
                     colors = intArrayOf(
-                        Color.parseColor("#FF7043"),
-                        Color.parseColor("#FF5722")
+                        color(R.color.cell_selected_light),
+                        color(R.color.cell_selected_dark)
                     )
                     gradientType = GradientDrawable.RADIAL_GRADIENT
-                    gradientRadius = 25f
-                    setStroke(4, Color.parseColor("#BF360C"))
+                    gradientRadius = max(pegDrawableSize / 2f, dp(12).toFloat())
+                    setStroke(dp(3), color(R.color.cell_selected_stroke))
                 }
                 "valid_move" -> {
-                    setColor(Color.parseColor("#81C784"))
-                    setStroke(4, Color.parseColor("#4CAF50"))
+                    setColor(color(R.color.cell_valid_move_fill))
+                    setStroke(dp(2), color(R.color.cell_valid_move_stroke))
+                }
+                "hint_source" -> {
+                    colors = intArrayOf(
+                        color(R.color.cell_hint_source_light),
+                        color(R.color.cell_hint_source_dark)
+                    )
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    gradientRadius = max(pegDrawableSize / 2f, dp(12).toFloat())
+                    setStroke(dp(3), color(R.color.cell_hint_source_stroke))
+                }
+                "hint_target" -> {
+                    setColor(color(R.color.cell_hint_target_fill))
+                    setStroke(dp(3), color(R.color.cell_hint_target_stroke))
                 }
             }
         }
@@ -428,23 +438,25 @@ class MainActivity : Activity() {
 
     private fun setupGame() {
         gameEngine = GameEngine()
-        createGameBoard()
+        boardContainer.post { createGameBoard() }
         updateUI()
-        // Oyun zamanlayıcısını sıfırla ama başlatma
         isGameStarted = false
         currentGameTimeSeconds = 0
-        updateTimeDisplay()
+        tvGameTime.text = getString(R.string.label_time_pending)
     }
 
     private fun createGameBoard() {
         gameGrid.removeAllViews()
         cellViews.clear()
 
-        val displayMetrics = resources.displayMetrics
-        val screenWidth = displayMetrics.widthPixels
-        val boardSize = (screenWidth * 0.9).toInt()
-        val cellSize = (boardSize - boardSize/6) / 9
-        val margin = cellSize / 10
+        val innerWidth = gameGrid.width - gameGrid.paddingLeft - gameGrid.paddingRight
+        if (innerWidth <= 0) {
+            gameGrid.post { createGameBoard() }
+            return
+        }
+        cellSizePx = innerWidth / GameEngine.BOARD_SIZE
+        val margin = (cellSizePx * 0.08f).toInt().coerceAtLeast(dp(2))
+        pegDrawableSize = cellSizePx - margin * 2
 
         for (position in 0 until GameEngine.TOTAL_CELLS) {
             val row = position / GameEngine.BOARD_SIZE
@@ -453,15 +465,12 @@ class MainActivity : Activity() {
 
             val cellView = View(this).apply {
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = cellSize
-                    height = cellSize
+                    width = cellSizePx - margin * 2
+                    height = cellSizePx - margin * 2
                     setMargins(margin, margin, margin, margin)
                 }
-
                 when (cellType) {
-                    CellType.INVALID -> {
-                        visibility = View.INVISIBLE
-                    }
+                    CellType.INVALID -> visibility = View.INVISIBLE
                     CellType.EMPTY -> {
                         background = createCellBackground("empty")
                         setOnClickListener { onCellClicked(position) }
@@ -471,6 +480,8 @@ class MainActivity : Activity() {
                         setOnClickListener { onCellClicked(position) }
                     }
                 }
+                contentDescription = buildCellContentDescription(row, col, cellType, false)
+                isFocusable = cellType != CellType.INVALID
             }
 
             cellViews.add(cellView)
@@ -478,11 +489,26 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun onCellClicked(position: Int) {
-        // İlk hamle ile zamanı başlat
-        if (!isGameStarted) {
-            startGameTimer()
+    private fun buildCellContentDescription(
+        row: Int,
+        col: Int,
+        cellType: CellType,
+        selected: Boolean
+    ): String? {
+        val humanRow = row + 1
+        val humanCol = col + 1
+        return when (cellType) {
+            CellType.INVALID -> null
+            CellType.PEG -> if (selected)
+                getString(R.string.cd_cell_peg_selected, humanRow, humanCol)
+            else
+                getString(R.string.cd_cell_peg, humanRow, humanCol)
+            CellType.EMPTY -> getString(R.string.cd_cell_empty, humanRow, humanCol)
         }
+    }
+
+    private fun onCellClicked(position: Int) {
+        if (!isGameStarted) startGameTimer()
 
         val result = gameEngine.handleCellClick(position)
 
@@ -491,24 +517,83 @@ class MainActivity : Activity() {
                 selectedPosition = position
                 updateBoardVisuals()
                 result.validMoves?.forEach { movePos ->
-                    cellViews[movePos].background = createCellBackground("valid_move")
-                    cellViews[movePos].setOnClickListener { onCellClicked(movePos) }
+                    val view = cellViews[movePos]
+                    view.background = createCellBackground("valid_move")
+                    view.setOnClickListener { onCellClicked(movePos) }
+                    val r = movePos / GameEngine.BOARD_SIZE
+                    val c = movePos % GameEngine.BOARD_SIZE
+                    view.contentDescription = getString(R.string.cd_cell_valid_move, r + 1, c + 1)
                 }
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             }
             ClickResult.Type.MOVE_MADE -> {
                 selectedPosition = null
-                updateBoardVisuals()
-                updateUI()
-                checkGameEnd()
+                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                animateMove(result) {
+                    updateBoardVisuals()
+                    updateUI()
+                    checkGameEnd()
+                }
             }
             ClickResult.Type.INVALID_MOVE -> {
-                Toast.makeText(this, "Geçersiz hamle!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.toast_invalid_move, Toast.LENGTH_SHORT).show()
+                performHapticFeedback(HapticFeedbackConstants.REJECT)
+                selectedPosition?.let { shakeView(cellViews[it]) }
             }
             ClickResult.Type.DESELECTED -> {
                 selectedPosition = null
                 updateBoardVisuals()
             }
         }
+    }
+
+    private fun animateMove(result: ClickResult, onEnd: () -> Unit) {
+        val from = result.moveFrom
+        val to = result.moveTo
+        val captured = result.moveCaptured
+        if (from == null || to == null || captured == null) {
+            onEnd(); return
+        }
+        val pegView = cellViews[from]
+        val targetView = cellViews[to]
+        val capturedView = cellViews[captured]
+
+        val dx = targetView.x - pegView.x
+        val dy = targetView.y - pegView.y
+
+        pegView.bringToFront()
+        pegView.animate()
+            .translationXBy(dx)
+            .translationYBy(dy)
+            .setDuration(200)
+            .withStartAction {
+                capturedView.animate()
+                    .alpha(0f)
+                    .scaleX(0.2f)
+                    .scaleY(0.2f)
+                    .setDuration(180)
+                    .start()
+            }
+            .withEndAction {
+                pegView.translationX = 0f
+                pegView.translationY = 0f
+                capturedView.alpha = 1f
+                capturedView.scaleX = 1f
+                capturedView.scaleY = 1f
+                onEnd()
+            }
+            .start()
+    }
+
+    private fun shakeView(view: View) {
+        view.animate()
+            .translationXBy(dp(6).toFloat())
+            .setDuration(50)
+            .withEndAction {
+                view.animate().translationXBy((-dp(12)).toFloat()).setDuration(50).withEndAction {
+                    view.animate().translationXBy(dp(6).toFloat()).setDuration(50).start()
+                }.start()
+            }.start()
     }
 
     private fun updateBoardVisuals() {
@@ -519,28 +604,32 @@ class MainActivity : Activity() {
             val cellView = cellViews[position]
 
             when (cellType) {
-                CellType.INVALID -> {
-                    cellView.visibility = View.INVISIBLE
-                }
+                CellType.INVALID -> cellView.visibility = View.INVISIBLE
                 CellType.EMPTY -> {
                     cellView.background = createCellBackground("empty")
                     cellView.setOnClickListener { onCellClicked(position) }
                 }
                 CellType.PEG -> {
-                    cellView.background = if (position == selectedPosition) {
+                    cellView.background = if (position == selectedPosition)
                         createCellBackground("selected")
-                    } else {
+                    else
                         createCellBackground("peg")
-                    }
                     cellView.setOnClickListener { onCellClicked(position) }
                 }
             }
+            cellView.contentDescription = buildCellContentDescription(
+                row, col, cellType, position == selectedPosition
+            )
         }
     }
 
     private fun updateUI() {
-        tvMoveCount.text = "Hamle: ${gameEngine.getMoveCount()}"
-        // Süre güncellemesi ayrı fonksiyonda
+        tvMoveCount.text = getString(R.string.label_moves, gameEngine.getMoveCount())
+        if (isGameStarted || currentGameTimeSeconds > 0) {
+            updateTimeDisplay()
+        } else {
+            tvGameTime.text = getString(R.string.label_time_pending)
+        }
     }
 
     private fun checkGameEnd() {
@@ -549,349 +638,285 @@ class MainActivity : Activity() {
 
         when (gameState) {
             GameState.PERFECT_WIN -> {
-                stopGameTimer() // Oyun bittiğinde zamanı durdur
-                Toast.makeText(this, "🎉 Mükemmel! Tek taş ortada kaldı!", Toast.LENGTH_LONG).show()
-                playScoreSound(200) // 200 puan için ses çal
+                stopGameTimer()
+                Toast.makeText(this, R.string.toast_perfect_win, Toast.LENGTH_LONG).show()
+                playScoreSound(200)
                 saveGameRecord(remainingPegs)
                 showScoreDialog(remainingPegs)
             }
             GameState.WIN -> {
                 stopGameTimer()
-                Toast.makeText(this, "👏 Tebrikler! Tek taş kaldı!", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.toast_win, Toast.LENGTH_LONG).show()
                 saveGameRecord(remainingPegs)
                 showScoreDialog(remainingPegs)
             }
             GameState.GAME_OVER -> {
                 stopGameTimer()
-                Toast.makeText(this, "🔄 Oyun bitti! $remainingPegs taş kaldı", Toast.LENGTH_LONG).show()
-                val score = when (remainingPegs) {
-                    1 -> 200; 2 -> 175; 3 -> 150; 4 -> 125; 5 -> 100; 6 -> 75; 7 -> 50; 8 -> 25; else -> 0
-                }
-                if (score == 0) playScoreSound(0) // 0 puan için ses çal
+                Toast.makeText(
+                    this,
+                    getString(R.string.toast_game_over, remainingPegs),
+                    Toast.LENGTH_LONG
+                ).show()
+                val score = gameEngine.calculateScore(remainingPegs)
+                if (score == 0) playScoreSound(0)
                 saveGameRecord(remainingPegs)
                 showScoreDialog(remainingPegs)
             }
-            GameState.IN_PROGRESS -> {
-                // Oyun devam ediyor
-            }
+            GameState.IN_PROGRESS -> Unit
         }
     }
 
-    // Ses çalma fonksiyonu - Debug mesajları ile
     private fun playScoreSound(score: Int) {
+        if (!soundEnabled) return
         try {
-            when (score) {
-                200 -> {
-                    Toast.makeText(this, "200 puan sesi çalınıyor...", Toast.LENGTH_SHORT).show()
-                    perfectScorePlayer?.let { player ->
-                        if (player.isPlaying) {
-                            player.stop()
-                            player.prepare()
-                        }
-                        player.start()
-                        Toast.makeText(this, "Perfect score ses başlatıldı!", Toast.LENGTH_SHORT).show()
-                    } ?: run {
-                        Toast.makeText(this, "Perfect score player null!", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                0 -> {
-                    Toast.makeText(this, "0 puan sesi çalınıyor...", Toast.LENGTH_SHORT).show()
-                    zeroScorePlayer?.let { player ->
-                        if (player.isPlaying) {
-                            player.stop()
-                            player.prepare()
-                        }
-                        player.start()
-                        Toast.makeText(this, "Zero score ses başlatıldı!", Toast.LENGTH_SHORT).show()
-                    } ?: run {
-                        Toast.makeText(this, "Zero score player null!", Toast.LENGTH_SHORT).show()
-                    }
-                }
+            val player = when (score) {
+                200 -> perfectScorePlayer
+                0 -> zeroScorePlayer
+                else -> null
+            } ?: return
+            if (player.isPlaying) {
+                player.stop(); player.prepare()
             }
+            player.start()
         } catch (e: Exception) {
-            Toast.makeText(this, "Ses çalma hatası: ${e.message}", Toast.LENGTH_LONG).show()
+            Log.e(TAG, "Sound playback error", e)
         }
+    }
+
+    private fun toggleSound() {
+        soundEnabled = !soundEnabled
+        sharedPreferences.edit().putBoolean("sound_enabled", soundEnabled).apply()
+        updateSoundButton()
+        Toast.makeText(
+            this,
+            if (soundEnabled) R.string.toast_sound_on else R.string.toast_sound_off,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateSoundButton() {
+        val button = soundButton ?: return
+        button.setImageResource(
+            if (soundEnabled) android.R.drawable.ic_lock_silent_mode_off
+            else android.R.drawable.ic_lock_silent_mode
+        )
+        button.contentDescription = getString(
+            if (soundEnabled) R.string.cd_sound_on else R.string.cd_sound_off
+        )
     }
 
     private fun showScoreDialog(remainingPegs: Int) {
-        val displayMetrics = resources.displayMetrics
-        val screenWidth = displayMetrics.widthPixels
-        val screenHeight = displayMetrics.heightPixels
-
-        val score = when (remainingPegs) {
-            1 -> 200
-            2 -> 175
-            3 -> 150
-            4 -> 125
-            5 -> 100
-            6 -> 75
-            7 -> 50
-            8 -> 25
-            else -> 0
-        }
-
+        val score = gameEngine.calculateScore(remainingPegs)
         val imageFileName = "score_${if (remainingPegs <= 8) remainingPegs else 9}"
 
-        val dialogContainer = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#CC000000"))
-            isClickable = true
-            isFocusable = true
+        val builder = AlertDialog.Builder(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(8))
         }
 
-        val dialogWidth = (screenWidth * 0.9f).toInt()
-        val dialogHeight = (dialogWidth * 8 / 6)
-
-        val dialogLayout = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dialogWidth, dialogHeight).apply {
-                gravity = android.view.Gravity.CENTER
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
-                cornerRadius = 25f
-                setStroke(4, Color.parseColor("#E0E0E0"))
-            }
-            elevation = 20f
-        }
-
-        // Resim %20 daha büyük gösterilsin
-        val imageHeight = (dialogHeight * 0.65f * 1.2f).toInt() // %20 büyük
         val imageView = ImageView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
+            val imageHeight = (resources.displayMetrics.heightPixels * 0.35).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
                 imageHeight
-            ).apply {
-                gravity = android.view.Gravity.TOP
-                setMargins(25, 25, 25, 0)
-            }
-            scaleType = ImageView.ScaleType.CENTER_CROP // Sığmazsa kenar kırpma
-
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            contentDescription = getString(R.string.cd_score_image, score, remainingPegs)
             try {
                 val resourceId = resources.getIdentifier(imageFileName, "drawable", packageName)
-                if (resourceId != 0) {
-                    setImageResource(resourceId)
-                } else {
-                    setBackgroundColor(Color.parseColor("#F5F5F5"))
-                }
-            } catch (e: Exception) {
-                setBackgroundColor(Color.parseColor("#F5F5F5"))
+                if (resourceId != 0) setImageResource(resourceId)
+            } catch (_: Exception) {
             }
         }
+        content.addView(imageView)
 
-        // X tuşunu 60x60 piksel boyutunda ve tam ortalanmış
-        val closeButtonSize = 60
-        val closeButton = TextView(this).apply {
-            text = "✕"
-            textSize = 20f // Boyuta uygun arttırdık
-            setTextColor(Color.WHITE)
-            gravity = android.view.Gravity.CENTER // Yatay ve dikey ortalama
-            layoutParams = FrameLayout.LayoutParams(closeButtonSize, closeButtonSize).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                setMargins(0, 15, 15, 0)
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F44336"))
-            }
-
-            setOnClickListener {
-                try {
-                    val rootView = window.decorView as FrameLayout
-                    rootView.removeView(dialogContainer)
-                } catch (e: Exception) {
-                    dialogContainer.visibility = View.GONE
-                }
-            }
-        }
-
-        // Puan yazısını alanına daha iyi sığacak şekilde düzenle
-        val scoreTextHeight = 150 // Daha küçük alan
         val scoreText = TextView(this).apply {
-            text = "🎯 $score Puan"
-            textSize = 22f // Boyutu düzenledik
-            setTextColor(Color.parseColor("#2E7D32"))
-            gravity = android.view.Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                scoreTextHeight
-            ).apply {
-                gravity = android.view.Gravity.BOTTOM
-                setMargins(30, 0, 30, 60)
-            }
-            setPadding(25, 20, 25, 20) // padding azaltıldı
+            text = getString(R.string.dialog_score_title, score)
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(color(R.color.dialog_score_text))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(16), dp(12), dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.parseColor("#E8F5E8"))
-                cornerRadius = 25f
-                setStroke(3, Color.parseColor("#4CAF50"))
+                setColor(color(R.color.dialog_score_bg))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(2), color(R.color.dialog_score_stroke))
             }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(12), 0, dp(4)) }
+            layoutParams = lp
         }
+        content.addView(scoreText)
 
-        dialogLayout.addView(imageView)
-        dialogLayout.addView(closeButton)
-        dialogLayout.addView(scoreText)
-        dialogContainer.addView(dialogLayout)
+        builder.setView(content)
+        builder.setPositiveButton(R.string.btn_play_again) { d, _ ->
+            d.dismiss(); restartGame()
+        }
+        builder.setNeutralButton(R.string.btn_share) { _, _ ->
+            shareScore(score, remainingPegs)
+        }
+        builder.setNegativeButton(R.string.btn_close, null)
+        val dialog = builder.create()
+        dialog.show()
+    }
 
-        val rootView = window.decorView as FrameLayout
-        rootView.addView(dialogContainer)
+    private fun shareScore(score: Int, remainingPegs: Int) {
+        val message = getString(
+            R.string.share_message,
+            score,
+            remainingPegs,
+            formatTime(currentGameTimeSeconds)
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.btn_share)))
+    }
+
+    private fun confirmRestart() {
+        if (gameEngine.getMoveCount() <= 3 || gameEngine.getGameState() != GameState.IN_PROGRESS) {
+            restartGame()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_restart_title)
+            .setMessage(R.string.dialog_restart_message)
+            .setPositiveButton(R.string.btn_yes) { _, _ -> restartGame() }
+            .setNegativeButton(R.string.btn_no, null)
+            .show()
     }
 
     private fun restartGame() {
         selectedPosition = null
-        stopGameTimer() // Zamanı durdur
+        stopGameTimer()
+        hintRunnable?.let { hintHandler.removeCallbacks(it) }
         gameEngine.resetGame()
         createGameBoard()
         updateUI()
-        // Oyun zamanlayıcısını sıfırla ama başlatma
         isGameStarted = false
         currentGameTimeSeconds = 0
-        updateTimeDisplay()
+        tvGameTime.text = getString(R.string.label_time_pending)
     }
 
-    // Geri Al - Oyun bittiğinde çalışmaz
     private fun undoMove() {
         val gameState = gameEngine.getGameState()
         if (gameState == GameState.GAME_OVER || gameState == GameState.WIN || gameState == GameState.PERFECT_WIN) {
-            Toast.makeText(this, "🚫 Oyun bittiği için geri alma yapılamaz!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_undo_blocked, Toast.LENGTH_SHORT).show()
             return
         }
-
         if (gameEngine.undoMove()) {
             selectedPosition = null
             updateBoardVisuals()
             updateUI()
-            Toast.makeText(this, "↩️ Hamle geri alındı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_undo_done, Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "❌ Geri alınacak hamle yok!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_undo_empty, Toast.LENGTH_SHORT).show()
         }
     }
 
-    // İpucu - Renkli animasyon ile
     private fun showHint() {
         val gameState = gameEngine.getGameState()
         if (gameState == GameState.GAME_OVER || gameState == GameState.WIN || gameState == GameState.PERFECT_WIN) {
-            Toast.makeText(this, "🚫 Oyun bittiği için ipucu verilemez!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_hint_blocked, Toast.LENGTH_SHORT).show()
             return
         }
-
         val hint = gameEngine.getHint()
         if (hint != null) {
-            Toast.makeText(this, "💡 İpucu gösteriliyor...", Toast.LENGTH_SHORT).show()
             showHintVisual(hint.from, hint.to)
         } else {
-            Toast.makeText(this, "❌ Geçerli hamle bulunamadı!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_hint_none, Toast.LENGTH_SHORT).show()
         }
     }
 
-    // İpucu görsel efekti
     private fun showHintVisual(fromPosition: Int, toPosition: Int) {
-        try {
-            val originalFromBackground = cellViews[fromPosition].background
-            val originalToBackground = cellViews[toPosition].background
+        hintRunnable?.let { hintHandler.removeCallbacks(it) }
 
-            // Başlangıç taşı - koyu sarı
-            cellViews[fromPosition].background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                colors = intArrayOf(
-                    Color.parseColor("#FF8F00"),
-                    Color.parseColor("#F57C00")
-                )
-                gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = 25f
-                setStroke(4, Color.parseColor("#E65100"))
+        val originalFromBackground = cellViews[fromPosition].background
+        val originalToBackground = cellViews[toPosition].background
+
+        cellViews[fromPosition].background = createCellBackground("hint_source")
+        cellViews[toPosition].background = createCellBackground("hint_target")
+
+        hintRunnable = Runnable {
+            try {
+                cellViews[fromPosition].background = originalFromBackground
+                cellViews[toPosition].background = originalToBackground
+                updateBoardVisuals()
+            } catch (_: Exception) {
             }
-
-            // Hedef pozisyon - beyaz
-            cellViews[toPosition].background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-                setStroke(4, Color.parseColor("#2196F3"))
-            }
-
-            // 1 saniye sonra eski renklerine döndür
-            Handler(Looper.getMainLooper()).postDelayed({
-                try {
-                    cellViews[fromPosition].background = originalFromBackground
-                    cellViews[toPosition].background = originalToBackground
-                    Toast.makeText(this, "💡 ${fromPosition} → ${toPosition} hamlesi önerilir", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    // Sessizce devam et
-                }
-            }, 1000)
-
-        } catch (e: Exception) {
-            Toast.makeText(this, "⚠️ İpucu gösterme hatası", Toast.LENGTH_SHORT).show()
         }
+        hintHandler.postDelayed(hintRunnable!!, 2500)
     }
 
     private fun saveGameRecord(remainingPegs: Int) {
-        val score = when (remainingPegs) {
-            1 -> 200
-            2 -> 175
-            3 -> 150
-            4 -> 125
-            5 -> 100
-            6 -> 75
-            7 -> 50
-            8 -> 25
-            else -> 0
-        }
-
-        val dateFormat = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
-        val currentDate = dateFormat.format(Date())
-
-        // Geçmiş kayıt
+        val score = gameEngine.calculateScore(remainingPegs)
+        val currentDate = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())
         val existingHistory = getGameHistory().toMutableList()
         val newRecord = GameRecord(remainingPegs, score, gameEngine.getMoveCount(), currentDate)
         existingHistory.add(0, newRecord)
-
-        if (existingHistory.size > 20) {
-            existingHistory.removeAt(existingHistory.size - 1)
-        }
+        if (existingHistory.size > 20) existingHistory.removeAt(existingHistory.size - 1)
 
         val editor = sharedPreferences.edit()
         existingHistory.forEachIndexed { index, record ->
-            editor.putString("game_$index", "${record.remainingPegs},${record.score},${record.moves},${record.date}")
+            editor.putString(
+                "game_$index",
+                "${record.remainingPegs},${record.score},${record.moves},${record.date}"
+            )
         }
         editor.putInt("history_count", existingHistory.size)
-
-        // Liderlik tablosuna kaydet - currentGameTimeSeconds kullan
-        saveLeaderRecord(remainingPegs, score, currentGameTimeSeconds, currentDate)
         editor.apply()
+
+        val storedName = sharedPreferences.getString("player_name", null)
+        if (!storedName.isNullOrBlank()) {
+            saveLeaderRecord(remainingPegs, score, currentGameTimeSeconds, currentDate)
+        }
     }
 
-    // Liderlik kaydı - tarih ekleme ile
     private fun saveLeaderRecord(remainingPegs: Int, score: Int, gameTimeSeconds: Int, date: String) {
-        val dateOnly = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
+        val ref = leaderboardRef ?: return
+        val uid = firebaseAuth?.currentUser?.uid ?: return
 
+        // Sunucu tarafı rate-limit'i ek olarak client tarafında da uygula (10sn)
+        val now = System.currentTimeMillis()
+        if (now - lastLeaderboardWriteAt < 10_000L) return
+        lastLeaderboardWriteAt = now
+
+        // İstemci tarafı sanitizasyon — sunucu kuralları ayrıca reddedecek ama
+        // gereksiz reddedilen istek olmaması için burada da filtre uygula
+        val sanitizedName = playerName
+            .replace(Regex("[<>\"'`\\\\]"), "")
+            .trim()
+            .take(20)
+        if (sanitizedName.isEmpty()) return
+
+        val dateOnly = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
         val newLeaderRecord = mapOf(
-            "playerName" to playerName,
+            "playerName" to sanitizedName,
             "remainingPegs" to remainingPegs,
             "score" to score,
             "moves" to gameEngine.getMoveCount(),
             "gameTimeSeconds" to gameTimeSeconds,
             "date" to date,
-            "dateOnly" to dateOnly, // Bugün için eklenen alan
-            "timestamp" to System.currentTimeMillis()
+            "dateOnly" to dateOnly,
+            "timestamp" to now,
+            "uid" to uid
         )
-
-        leaderboardRef.push().setValue(newLeaderRecord)
-            .addOnSuccessListener {
-                // Başarılı kayıt - sessiz
-            }
-            .addOnFailureListener { exception ->
-                Toast.makeText(this, "Liderlik kaydı başarısız", Toast.LENGTH_SHORT).show()
+        ref.push().setValue(newLeaderRecord)
+            .addOnFailureListener {
+                Log.e(TAG, "Leaderboard write rejected (likely by rules)", it)
+                Toast.makeText(this, R.string.toast_leaderboard_save_failed, Toast.LENGTH_SHORT).show()
             }
     }
 
     private fun getGameHistory(): List<GameRecord> {
         val history = mutableListOf<GameRecord>()
         val count = sharedPreferences.getInt("history_count", 0)
-
         for (i in 0 until count) {
             val recordString = sharedPreferences.getString("game_$i", "") ?: ""
             if (recordString.isNotEmpty()) {
@@ -913,161 +938,89 @@ class MainActivity : Activity() {
 
     private fun showHistoryDialog() {
         val history = getGameHistory()
-
         if (history.isEmpty()) {
-            Toast.makeText(this, "Henüz oyun geçmişi yok!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_history_empty, Toast.LENGTH_SHORT).show()
             return
         }
 
-        val dialogContainer = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#CC000000"))
-            isClickable = true
-        }
-
-        val dialogLayout = LinearLayout(this).apply {
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.9).toInt(),
-                (resources.displayMetrics.heightPixels * 0.8).toInt()
-            ).apply {
-                gravity = android.view.Gravity.CENTER
-            }
-            setPadding(20, 20, 20, 20)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
-                cornerRadius = 20f
-            }
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-
-        val titleText = TextView(this).apply {
-            text = "📊 Oyun Geçmişi (Son ${history.size})"
-            textSize = 20f
-            setTextColor(Color.parseColor("#2E7D32"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 20)
-        }
-        dialogLayout.addView(titleText)
-
-        val scrollView = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
-
-        val historyLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
         history.forEachIndexed { index, record ->
-            val recordView = TextView(this).apply {
-                text = "${index + 1}. ${record.date} | ${record.remainingPegs} taş | ${record.score} puan | ${record.moves} hamle"
+            val row = TextView(this).apply {
+                text = getString(
+                    R.string.history_row,
+                    index + 1, record.date, record.remainingPegs, record.score, record.moves
+                )
                 textSize = 14f
-                setTextColor(Color.parseColor("#424242"))
-                setPadding(15, 10, 15, 10)
+                setTextColor(color(R.color.text_secondary))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    setColor(if (index % 2 == 0) Color.parseColor("#F5F5F5") else Color.WHITE)
-                    cornerRadius = 8f
+                    setColor(if (index % 2 == 0) color(R.color.row_alt_bg) else color(R.color.row_bg))
+                    cornerRadius = dp(8).toFloat()
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(0, 4, 0, 4)
-                }
+                ).apply { setMargins(0, dp(2), 0, dp(2)) }
             }
-            historyLayout.addView(recordView)
+            list.addView(row)
         }
+        scroll.addView(list)
 
-        scrollView.addView(historyLayout)
-        dialogLayout.addView(scrollView)
-
-        val closeButton = Button(this).apply {
-            text = "Kapat"
-            setOnClickListener {
-                val rootView = window.decorView as FrameLayout
-                rootView.removeView(dialogContainer)
-            }
-            background = createButtonBackground(Color.parseColor("#4CAF50"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setMargins(0, 20, 0, 0)
-            }
-        }
-        dialogLayout.addView(closeButton)
-
-        dialogContainer.addView(dialogLayout)
-        val rootView = window.decorView as FrameLayout
-        rootView.addView(dialogContainer)
-    }
-
-    private fun clearHistory() {
         AlertDialog.Builder(this)
-            .setTitle("Geçmişi Temizle")
-            .setMessage("Tüm oyun geçmişini silmek istediğinizden emin misiniz?")
-            .setPositiveButton("Evet") { _, _ ->
-                sharedPreferences.edit().clear().apply()
-                Toast.makeText(this, "Oyun geçmişi temizlendi!", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Hayır", null)
+            .setTitle(getString(R.string.dialog_history_title, history.size))
+            .setView(scroll)
+            .setNegativeButton(R.string.btn_close, null)
+            .setNeutralButton(R.string.btn_clear) { _, _ -> confirmClearHistory() }
             .show()
     }
 
-    // Çifte liderlik tablosu sistemi
-    private fun showLeaderboard() {
-        Toast.makeText(this, "🏆 Liderlik tabloları yükleniyor...", Toast.LENGTH_SHORT).show()
+    private fun confirmClearHistory() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_clear_title)
+            .setMessage(R.string.dialog_clear_message)
+            .setPositiveButton(R.string.btn_yes) { _, _ ->
+                val name = sharedPreferences.getString("player_name", null)
+                val soundPref = sharedPreferences.getBoolean("sound_enabled", true)
+                val tutorialShown = sharedPreferences.getBoolean("tutorial_shown", false)
+                sharedPreferences.edit().clear()
+                    .putString("player_name", name)
+                    .putBoolean("sound_enabled", soundPref)
+                    .putBoolean("tutorial_shown", tutorialShown)
+                    .apply()
+                Toast.makeText(this, R.string.toast_history_cleared, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.btn_no, null)
+            .show()
+    }
 
-        leaderboardRef.get().addOnSuccessListener { snapshot ->
+    private fun showLeaderboard() {
+        val ref = leaderboardRef
+        if (ref == null) {
+            Toast.makeText(this, R.string.toast_leaderboard_error, Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, R.string.toast_leaderboard_loading, Toast.LENGTH_SHORT).show()
+        val query: Query = ref.orderByChild("timestamp").limitToLast(LEADERBOARD_FETCH_LIMIT)
+        query.get().addOnSuccessListener { snapshot ->
             if (snapshot.childrenCount == 0L) {
-                // İlk defa açılıyor, test verileri ekle
-                addSampleLeaderData()
+                Toast.makeText(this, R.string.toast_leaderboard_empty, Toast.LENGTH_SHORT).show()
             } else {
-                // Veri var, çifte tablo göster
                 showDualLeaderDialog(snapshot)
             }
         }.addOnFailureListener {
-            Toast.makeText(this, "❌ Bağlantı hatası", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.toast_leaderboard_error, Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Test verileri ekleme
-    private fun addSampleLeaderData() {
-        val today = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
-        val yesterday = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(System.currentTimeMillis() - 86400000))
-
-        val sampleData = listOf(
-            mapOf("playerName" to "Ahmet K.", "remainingPegs" to 1, "score" to 200, "moves" to 28, "gameTimeSeconds" to 180, "date" to "27.05 15:30", "dateOnly" to today),
-            mapOf("playerName" to "Mehmet A.", "remainingPegs" to 1, "score" to 200, "moves" to 30, "gameTimeSeconds" to 220, "date" to "27.05 14:20", "dateOnly" to today),
-            mapOf("playerName" to "Ayşe B.", "remainingPegs" to 2, "score" to 175, "moves" to 25, "gameTimeSeconds" to 160, "date" to "27.05 13:10", "dateOnly" to today),
-            mapOf("playerName" to "Fatma C.", "remainingPegs" to 1, "score" to 200, "moves" to 35, "gameTimeSeconds" to 300, "date" to "26.05 18:45", "dateOnly" to yesterday),
-            mapOf("playerName" to "Ali D.", "remainingPegs" to 3, "score" to 150, "moves" to 22, "gameTimeSeconds" to 140, "date" to "26.05 16:30", "dateOnly" to yesterday),
-            mapOf("playerName" to "Zeynep E.", "remainingPegs" to 2, "score" to 175, "moves" to 27, "gameTimeSeconds" to 200, "date" to "25.05 12:15", "dateOnly" to "25.05.2025")
-        )
-
-        sampleData.forEach { data ->
-            leaderboardRef.push().setValue(data)
-        }
-
-        Toast.makeText(this, "✅ Örnek veriler eklendi, tekrar deneyin!", Toast.LENGTH_SHORT).show()
-    }
-
-    // Çifte liderlik tablosu dialog'u - Benzersiz liderlik sistemi ile
     private fun showDualLeaderDialog(snapshot: DataSnapshot) {
         val allLeaders = mutableListOf<LeaderRecord>()
         val today = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())
 
-        // Verileri oku
         for (child in snapshot.children) {
             val name = child.child("playerName").getValue(String::class.java) ?: "?"
             val pegs = child.child("remainingPegs").getValue(Int::class.java) ?: 9
@@ -1075,371 +1028,250 @@ class MainActivity : Activity() {
             val time = child.child("gameTimeSeconds").getValue(Int::class.java) ?: 0
             val moves = child.child("moves").getValue(Int::class.java) ?: 0
             val date = child.child("date").getValue(String::class.java) ?: ""
-
             allLeaders.add(LeaderRecord(name, pegs, score, moves, time, date))
         }
 
-        // TÜM ZAMANLAR İÇİN: Her oyuncunun sadece EN İYİ skoru
         val uniqueLeaders = allLeaders
-            .groupBy { it.playerName } // Oyuncu adına göre grupla
-            .map { (playerName, records) ->
-                // Her oyuncunun kayıtları arasından en iyisini seç
-                records.minWithOrNull(compareBy<LeaderRecord> { it.remainingPegs }.thenBy { it.gameTimeSeconds })
-                    ?: records.first()
+            .groupBy { it.playerName }
+            .map { (_, records) ->
+                records.minWithOrNull(
+                    compareBy<LeaderRecord> { it.remainingPegs }.thenBy { it.gameTimeSeconds }
+                ) ?: records.first()
             }
             .sortedWith(compareBy<LeaderRecord> { it.remainingPegs }.thenBy { it.gameTimeSeconds })
 
-        // Bugünün oyuncuları (burada tekrar edebilir, günlük aktivite için normal)
         val todayLeaders = allLeaders.filter {
             val recordDate = try {
-                val parts = it.date.split(" ")[0] // "27.05" kısmını al
+                val parts = it.date.split(" ")[0]
                 val year = Calendar.getInstance().get(Calendar.YEAR)
                 "$parts.$year"
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 ""
             }
             recordDate == today
-        }
-            .sortedWith(compareBy<LeaderRecord> { it.remainingPegs }.thenBy { it.gameTimeSeconds })
+        }.sortedWith(compareBy<LeaderRecord> { it.remainingPegs }.thenBy { it.gameTimeSeconds })
             .take(5)
 
-        // Dialog container
-        val dialogContainer = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#CC000000"))
-            isClickable = true
-        }
-
-        val dialogLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.95).toInt(),
-                (resources.displayMetrics.heightPixels * 0.85).toInt()
-            ).apply {
-                gravity = android.view.Gravity.CENTER
-            }
-            setPadding(15, 15, 15, 15)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
-                cornerRadius = 20f
-            }
-        }
-
-        // Ana başlık
-        val mainTitle = TextView(this).apply {
-            text = "🏆 Liderlik Tabloları"
-            textSize = 22f
-            setTextColor(Color.parseColor("#FF5722"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 20)
-        }
-        dialogLayout.addView(mainTitle)
-
-        // Scroll view
-        val scrollView = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
-
+        val scroll = ScrollView(this)
         val contentLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(16))
         }
 
-        // TÜM ZAMANLAR TABLOSU (Her oyuncudan sadece 1 kayıt)
-        val allTimeTitle = TextView(this).apply {
-            text = "🌟 Tüm Zamanların En İyileri (Oyuncu başına 1 rekor)"
-            textSize = 18f
-            setTextColor(Color.parseColor("#2E7D32"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(8, 8, 8, 10)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.parseColor("#E8F5E8"))
-                cornerRadius = 10f
-            }
-        }
-        contentLayout.addView(allTimeTitle)
+        contentLayout.addView(sectionHeader(
+            getString(R.string.dialog_all_time_title),
+            R.color.all_time_header_bg,
+            R.color.all_time_header_text
+        ))
 
-        // Benzersiz liderler listesi
         uniqueLeaders.take(10).forEachIndexed { index, record ->
-            val minutes = record.gameTimeSeconds / 60
-            val seconds = record.gameTimeSeconds % 60
-            val timeText = "${minutes}:${seconds.toString().padStart(2, '0')}"
-
-            val medal = when (index) {
-                0 -> "🥇"
-                1 -> "🥈"
-                2 -> "🥉"
-                else -> "${index + 1}."
-            }
-
-            val recordView = TextView(this).apply {
-                text = "$medal ${record.playerName}\n${record.remainingPegs} taş | ${record.score} puan | $timeText | ${record.moves} hamle"
-                textSize = 13f
-                setTextColor(Color.parseColor("#424242"))
-                setPadding(12, 10, 12, 10)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    val bgColor = when (index) {
-                        0 -> Color.parseColor("#FFF8E1") // Altın
-                        1 -> Color.parseColor("#F3E5F5") // Gümüş
-                        2 -> Color.parseColor("#E8F5E8") // Bronz
-                        else -> if (index % 2 == 0) Color.parseColor("#F9F9F9") else Color.WHITE
-                    }
-                    setColor(bgColor)
-                    cornerRadius = 8f
-                    if (index < 3) {
-                        setStroke(2, when (index) {
-                            0 -> Color.parseColor("#FFD700")
-                            1 -> Color.parseColor("#C0C0C0")
-                            else -> Color.parseColor("#CD7F32")
-                        })
-                    }
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(0, 3, 0, 3)
-                }
-            }
-            contentLayout.addView(recordView)
+            contentLayout.addView(buildLeaderRow(record, index, isTodayTable = false))
         }
 
-        // Boşluk
-        val spacer = View(this).apply {
+        contentLayout.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                20
+                dp(12)
             )
-        }
-        contentLayout.addView(spacer)
+        })
 
-        // BUGÜNÜN EN İYİLERİ TABLOSU (Burada tekrar edebilir - günlük aktivite)
-        val todayTitle = TextView(this).apply {
-            text = "🔥 Günün En İyileri (Tüm oyunlar)"
-            textSize = 18f
-            setTextColor(Color.parseColor("#FF5722"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(8, 8, 8, 10)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.parseColor("#FFF3E0"))
-                cornerRadius = 10f
-            }
-        }
-        contentLayout.addView(todayTitle)
+        contentLayout.addView(sectionHeader(
+            getString(R.string.dialog_today_title),
+            R.color.today_header_bg,
+            R.color.today_header_text
+        ))
 
         if (todayLeaders.isEmpty()) {
-            val noDataText = TextView(this).apply {
-                text = "Bugün henüz kimse oynamamış!\nİlk sen ol! 🎯"
+            val emptyView = TextView(this).apply {
+                text = getString(R.string.dialog_today_empty)
                 textSize = 14f
-                setTextColor(Color.parseColor("#757575"))
-                gravity = android.view.Gravity.CENTER
-                setPadding(20, 15, 20, 15)
+                setTextColor(color(R.color.text_hint))
+                gravity = Gravity.CENTER
+                setPadding(dp(20), dp(16), dp(20), dp(16))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    setColor(Color.parseColor("#F5F5F5"))
-                    cornerRadius = 8f
+                    setColor(color(R.color.empty_state_bg))
+                    cornerRadius = dp(8).toFloat()
                 }
             }
-            contentLayout.addView(noDataText)
+            contentLayout.addView(emptyView)
         } else {
-            // Bugünün listesi (tekrar edebilir)
             todayLeaders.forEachIndexed { index, record ->
-                val minutes = record.gameTimeSeconds / 60
-                val seconds = record.gameTimeSeconds % 60
-                val timeText = "${minutes}:${seconds.toString().padStart(2, '0')}"
-
-                val medal = when (index) {
-                    0 -> "🔥"
-                    1 -> "⚡"
-                    2 -> "💫"
-                    else -> "${index + 1}."
-                }
-
-                val recordView = TextView(this).apply {
-                    text = "$medal ${record.playerName}\n${record.remainingPegs} taş | ${record.score} puan | $timeText | ${record.moves} hamle"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#424242"))
-                    setPadding(12, 10, 12, 10)
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        val bgColor = when (index) {
-                            0 -> Color.parseColor("#FFEBEE") // Kırmızımsı
-                            1 -> Color.parseColor("#FFF3E0") // Turuncumsı
-                            2 -> Color.parseColor("#F3E5F5") // Morumsu
-                            else -> Color.parseColor("#F0F4FF") // Mavimsi
-                        }
-                        setColor(bgColor)
-                        cornerRadius = 8f
-                        setStroke(1, Color.parseColor("#E0E0E0"))
-                    }
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        setMargins(0, 3, 0, 3)
-                    }
-                }
-                contentLayout.addView(recordView)
+                contentLayout.addView(buildLeaderRow(record, index, isTodayTable = true))
             }
         }
 
-        scrollView.addView(contentLayout)
-        dialogLayout.addView(scrollView)
+        scroll.addView(contentLayout)
 
-        // Kapat butonu
-        val closeButton = Button(this).apply {
-            text = "Kapat"
-            setOnClickListener {
-                val rootView = window.decorView as FrameLayout
-                rootView.removeView(dialogContainer)
-            }
-            background = createButtonBackground(Color.parseColor("#FF5722"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setMargins(0, 15, 0, 0)
-            }
-        }
-        dialogLayout.addView(closeButton)
-
-        dialogContainer.addView(dialogLayout)
-        val rootView = window.decorView as FrameLayout
-        rootView.addView(dialogContainer)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_leaderboard_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.btn_close, null)
+            .show()
     }
 
-    private fun changePlayerName() {
-        val dialogContainer = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#CC000000"))
-            isClickable = true
-        }
-
-        val dialogLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.85).toInt(),
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = android.view.Gravity.CENTER
-            }
-            setPadding(30, 30, 30, 30)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
-                cornerRadius = 20f
-            }
-        }
-
-        val titleText = TextView(this).apply {
-            text = "👤 Oyuncu Adı"
-            textSize = 20f
-            setTextColor(Color.parseColor("#607D8B"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 20)
-        }
-        dialogLayout.addView(titleText)
-
-        val currentNameText = TextView(this).apply {
-            text = "Şu anki adınız: $playerName"
-            textSize = 14f
-            setTextColor(Color.parseColor("#757575"))
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 15)
-        }
-        dialogLayout.addView(currentNameText)
-
-        val editText = EditText(this).apply {
-            hint = "Yeni adınızı girin"
+    private fun sectionHeader(text: String, bgRes: Int, textRes: Int): TextView {
+        return TextView(this).apply {
+            this.text = text
             textSize = 16f
-            setPadding(20, 15, 20, 15)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(color(textRes))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.parseColor("#F5F5F5"))
-                cornerRadius = 10f
-                setStroke(2, Color.parseColor("#E0E0E0"))
+                setColor(color(bgRes))
+                cornerRadius = dp(10).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 0, 0, 20)
+            ).apply { setMargins(0, 0, 0, dp(8)) }
+        }
+    }
+
+    private fun buildLeaderRow(record: LeaderRecord, index: Int, isTodayTable: Boolean): TextView {
+        val timeText = formatTime(record.gameTimeSeconds)
+        val medal = if (isTodayTable) {
+            when (index) { 0 -> "🔥"; 1 -> "⚡"; 2 -> "💫"; else -> "${index + 1}." }
+        } else {
+            when (index) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${index + 1}." }
+        }
+        return TextView(this).apply {
+            text = getString(
+                R.string.leaderboard_row,
+                medal, record.playerName,
+                record.remainingPegs, record.score, timeText, record.moves
+            )
+            textSize = 13f
+            setTextColor(color(R.color.text_secondary))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                val bgColor = if (isTodayTable) {
+                    when (index) {
+                        0 -> color(R.color.today_rank1_bg)
+                        1 -> color(R.color.today_rank2_bg)
+                        2 -> color(R.color.today_rank3_bg)
+                        else -> color(R.color.today_default_bg)
+                    }
+                } else {
+                    when (index) {
+                        0 -> color(R.color.medal_gold_bg)
+                        1 -> color(R.color.medal_silver_bg)
+                        2 -> color(R.color.medal_bronze_bg)
+                        else -> if (index % 2 == 0) color(R.color.row_alt_bg) else color(R.color.row_bg)
+                    }
+                }
+                setColor(bgColor)
+                cornerRadius = dp(8).toFloat()
+                if (!isTodayTable && index < 3) {
+                    val stroke = when (index) {
+                        0 -> color(R.color.medal_gold_stroke)
+                        1 -> color(R.color.medal_silver_stroke)
+                        else -> color(R.color.medal_bronze_stroke)
+                    }
+                    setStroke(dp(2), stroke)
+                }
             }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(3), 0, dp(3)) }
         }
-        dialogLayout.addView(editText)
+    }
 
-        val buttonLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
+    private fun showChangeNameDialog(firstLaunch: Boolean) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
         }
 
-        val saveButton = Button(this).apply {
-            text = "Kaydet"
-            setOnClickListener {
+        if (firstLaunch) {
+            val subtitle = TextView(this).apply {
+                text = getString(R.string.dialog_name_first_message)
+                textSize = 14f
+                setTextColor(color(R.color.text_hint))
+                setPadding(0, 0, 0, dp(12))
+            }
+            container.addView(subtitle)
+        } else {
+            val currentView = TextView(this).apply {
+                text = getString(R.string.dialog_name_current, playerName)
+                textSize = 14f
+                setTextColor(color(R.color.text_hint))
+                setPadding(0, 0, 0, dp(8))
+            }
+            container.addView(currentView)
+        }
+
+        val editText = EditText(this).apply {
+            hint = getString(R.string.dialog_name_hint)
+            textSize = 16f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            filters = arrayOf(InputFilter.LengthFilter(20))
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setSingleLine(true)
+            if (!firstLaunch) setText(playerName)
+        }
+        container.addView(editText)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (firstLaunch) R.string.dialog_name_first_title else R.string.dialog_name_title)
+            .setView(container)
+            .setPositiveButton(R.string.btn_save, null)
+            .setNegativeButton(R.string.btn_cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val newName = editText.text.toString().trim()
                 if (newName.isNotEmpty() && newName.length <= 20) {
                     playerName = newName
                     sharedPreferences.edit().putString("player_name", playerName).apply()
-                    Toast.makeText(this@MainActivity, "Adınız '$playerName' olarak kaydedildi!", Toast.LENGTH_SHORT).show()
-                    val rootView = window.decorView as FrameLayout
-                    rootView.removeView(dialogContainer)
+                    Toast.makeText(
+                        this,
+                        getString(R.string.toast_name_saved, playerName),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
                 } else {
-                    Toast.makeText(this@MainActivity, "Lütfen 1-20 karakter arası bir ad girin!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.toast_name_invalid, Toast.LENGTH_SHORT).show()
                 }
             }
-            background = createButtonBackground(Color.parseColor("#4CAF50"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(10, 0, 10, 0) }
         }
-
-        val cancelButton = Button(this).apply {
-            text = "İptal"
-            setOnClickListener {
-                val rootView = window.decorView as FrameLayout
-                rootView.removeView(dialogContainer)
-            }
-            background = createButtonBackground(Color.parseColor("#757575"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(10, 0, 10, 0) }
-        }
-
-        buttonLayout.addView(saveButton)
-        buttonLayout.addView(cancelButton)
-        dialogLayout.addView(buttonLayout)
-
-        dialogContainer.addView(dialogLayout)
-        val rootView = window.decorView as FrameLayout
-        rootView.addView(dialogContainer)
+        dialog.show()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        // Ses kaynaklarını temizle
-        perfectScorePlayer?.release()
-        zeroScorePlayer?.release()
+    private fun showTutorialDialog(firstLaunch: Boolean) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.tutorial_title)
+            .setMessage(R.string.tutorial_body)
+            .setPositiveButton(R.string.tutorial_dismiss) { d, _ ->
+                d.dismiss()
+                sharedPreferences.edit().putBoolean("tutorial_shown", true).apply()
+                if (firstLaunch && sharedPreferences.getString("player_name", null).isNullOrBlank()) {
+                    showChangeNameDialog(firstLaunch = true)
+                }
+            }
+            .setCancelable(false)
+            .show()
+    }
 
-        // Zamanlayıcıyı temizle
-        stopGameTimer()
+    private fun performHapticFeedback(type: Int) {
+        try {
+            window.decorView.performHapticFeedback(type)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun color(res: Int): Int = ContextCompat.getColor(this, res)
+
+    companion object {
+        private const val TAG = "SoloTest"
+        private const val LEADERBOARD_FETCH_LIMIT = 200
     }
 }

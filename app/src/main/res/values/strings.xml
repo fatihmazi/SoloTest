@@ -1,3 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Solo Test</string>
+
+    <string name="title_main">🎮 Solo Test: Zekâ Tahtası</string>
+    <string name="label_moves">Hamle: %1$d</string>
+    <string name="label_time">Süre: %1$s</string>
+    <string name="label_time_pending">Süre: --:--</string>
+
+    <string name="btn_restart">Yeniden Başla</string>
+    <string name="btn_undo">Geri Al</string>
+    <string name="btn_hint">İpucu</string>
+    <string name="btn_history">Geçmiş</string>
+    <string name="btn_clear">Temizle</string>
+    <string name="btn_leaderboard">Liderler</string>
+    <string name="btn_name">İsim</string>
+    <string name="btn_sound_toggle">Ses</string>
+    <string name="btn_close">Kapat</string>
+    <string name="btn_cancel">İptal</string>
+    <string name="btn_save">Kaydet</string>
+    <string name="btn_play_again">Tekrar Oyna</string>
+    <string name="btn_share">Paylaş</string>
+    <string name="btn_yes">Evet</string>
+    <string name="btn_no">Hayır</string>
+
+    <string name="toast_invalid_move">Geçersiz hamle</string>
+    <string name="toast_perfect_win">🎉 Mükemmel! Tek taş ortada kaldı</string>
+    <string name="toast_win">👏 Tebrikler! Tek taş kaldı</string>
+    <string name="toast_game_over">Oyun bitti — %1$d taş kaldı</string>
+    <string name="toast_undo_blocked">Oyun bittiği için geri alma yapılamaz</string>
+    <string name="toast_hint_blocked">Oyun bittiği için ipucu verilemez</string>
+    <string name="toast_undo_done">Hamle geri alındı</string>
+    <string name="toast_undo_empty">Geri alınacak hamle yok</string>
+    <string name="toast_hint_none">Geçerli hamle bulunamadı</string>
+    <string name="toast_name_saved">Adınız \'%1$s\' olarak kaydedildi</string>
+    <string name="toast_name_invalid">Lütfen 1-20 karakter arası bir ad girin</string>
+    <string name="toast_history_cleared">Oyun geçmişi temizlendi</string>
+    <string name="toast_history_empty">Henüz oyun geçmişi yok</string>
+    <string name="toast_leaderboard_loading">Liderlik tabloları yükleniyor…</string>
+    <string name="toast_leaderboard_empty">Henüz liderlik kaydı yok. İlk sen ol!</string>
+    <string name="toast_leaderboard_error">Bağlantı hatası</string>
+    <string name="toast_leaderboard_save_failed">Liderlik kaydı başarısız</string>
+    <string name="toast_firebase_error">Firebase bağlantı sorunu</string>
+    <string name="toast_sound_on">Sesler açık</string>
+    <string name="toast_sound_off">Sesler kapalı</string>
+
+    <string name="dialog_score_title">🎯 %1$d Puan</string>
+    <string name="dialog_history_title">📊 Oyun Geçmişi (Son %1$d)</string>
+    <string name="dialog_leaderboard_title">🏆 Liderlik Tabloları</string>
+    <string name="dialog_all_time_title">🌟 Tüm Zamanların En İyileri</string>
+    <string name="dialog_today_title">🔥 Günün En İyileri</string>
+    <string name="dialog_today_empty">Bugün henüz kimse oynamamış!\nİlk sen ol 🎯</string>
+
+    <string name="dialog_clear_title">Geçmişi Temizle</string>
+    <string name="dialog_clear_message">Tüm oyun geçmişini silmek istediğinize emin misiniz?</string>
+
+    <string name="dialog_restart_title">Yeniden Başla</string>
+    <string name="dialog_restart_message">Devam eden oyunu bitirip yeniden başlatmak istiyor musunuz?</string>
+
+    <string name="dialog_name_title">👤 Oyuncu Adı</string>
+    <string name="dialog_name_current">Şu anki adınız: %1$s</string>
+    <string name="dialog_name_hint">Yeni adınızı girin</string>
+    <string name="dialog_name_first_title">Hoş geldiniz!</string>
+    <string name="dialog_name_first_message">Liderlik tablosunda görünmek için bir takma ad girin.</string>
+
+    <string name="history_row">%1$d. %2$s | %3$d taş | %4$d puan | %5$d hamle</string>
+    <string name="leaderboard_row">%1$s %2$s\n%3$d taş | %4$d puan | %5$s | %6$d hamle</string>
+
+    <string name="share_message">Solo Test\'te %1$d puan aldım — %2$d taş kaldı, süre %3$s. Sen de dene!</string>
+
+    <string name="tutorial_title">Nasıl oynanır?</string>
+    <string name="tutorial_body">1. Bir taşa dokunarak seçin.\n2. Komşusundaki taşın üzerinden boş yeşil kareye atlayın.\n3. Atlanan taş tahtadan kalkar.\n\nHedef: Tahtada tek taş kalsın — merkezde kalırsa mükemmel!</string>
+    <string name="tutorial_dismiss">Anladım</string>
+
+    <string name="cd_cell_peg">Satır %1$d, sütun %2$d, taş var</string>
+    <string name="cd_cell_peg_selected">Satır %1$d, sütun %2$d, taş seçili</string>
+    <string name="cd_cell_empty">Satır %1$d, sütun %2$d, boş</string>
+    <string name="cd_cell_valid_move">Satır %1$d, sütun %2$d, buraya hamle yapılabilir</string>
+    <string name="cd_score_image">Skor: %1$d puan, %2$d taş kaldı</string>
+    <string name="cd_close_button">Kapat</string>
+    <string name="cd_sound_on">Sesleri kapat</string>
+    <string name="cd_sound_off">Sesleri aç</string>
 </resources>
