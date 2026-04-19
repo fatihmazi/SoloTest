@@ -464,7 +464,10 @@ class MainActivity : AppCompatActivity() {
             val cellType = gameEngine.getBoard()[row][col]
 
             val cellView = View(this).apply {
-                layoutParams = GridLayout.LayoutParams().apply {
+                layoutParams = GridLayout.LayoutParams(
+                    GridLayout.spec(row, 1),
+                    GridLayout.spec(col, 1)
+                ).apply {
                     width = cellSizePx - margin * 2
                     height = cellSizePx - margin * 2
                     setMargins(margin, margin, margin, margin)
@@ -554,29 +557,13 @@ class MainActivity : AppCompatActivity() {
         if (from == null || to == null || captured == null) {
             onEnd(); return
         }
-        val pegView = cellViews[from]
-        val targetView = cellViews[to]
         val capturedView = cellViews[captured]
-
-        val dx = targetView.x - pegView.x
-        val dy = targetView.y - pegView.y
-
-        pegView.bringToFront()
-        pegView.animate()
-            .translationXBy(dx)
-            .translationYBy(dy)
-            .setDuration(200)
-            .withStartAction {
-                capturedView.animate()
-                    .alpha(0f)
-                    .scaleX(0.2f)
-                    .scaleY(0.2f)
-                    .setDuration(180)
-                    .start()
-            }
+        capturedView.animate()
+            .alpha(0f)
+            .scaleX(0.3f)
+            .scaleY(0.3f)
+            .setDuration(180)
             .withEndAction {
-                pegView.translationX = 0f
-                pegView.translationY = 0f
                 capturedView.alpha = 1f
                 capturedView.scaleX = 1f
                 capturedView.scaleY = 1f
@@ -606,10 +593,12 @@ class MainActivity : AppCompatActivity() {
             when (cellType) {
                 CellType.INVALID -> cellView.visibility = View.INVISIBLE
                 CellType.EMPTY -> {
+                    cellView.visibility = View.VISIBLE
                     cellView.background = createCellBackground("empty")
                     cellView.setOnClickListener { onCellClicked(position) }
                 }
                 CellType.PEG -> {
+                    cellView.visibility = View.VISIBLE
                     cellView.background = if (position == selectedPosition)
                         createCellBackground("selected")
                     else
